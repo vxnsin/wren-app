@@ -262,6 +262,7 @@ function showMail(r) {
     V.searching = !!V.pendingQ && narrow.matches;
     V.pendingQ = null;
     V.selected.clear();
+    V.selecting = false;
     V.messages = [];
     V.done = false;
     buildMailView();
@@ -328,6 +329,7 @@ function drawHead() {
     h('div', { class: 'mtop' },
       h('button', { class: 'avatar-btn', 'aria-label': 'Accounts', onclick: (e) => openAccounts(e.currentTarget) }, avatarEl(me.user.address, me.user.name || me.user.address, 40)),
       h('div', { class: 'titles' }, h('h1', {}, title), h('span', {}, sub)),
+      V.messages.length ? h('button', { class: 'round' + (inSelect() ? ' on' : ''), 'aria-label': 'Select messages', 'aria-pressed': inSelect() ? 'true' : 'false', onclick: () => (inSelect() ? clearSelection() : startSelect()) }, icon('select')) : null,
       h('button', { class: 'round', 'aria-label': 'Search', onclick: () => { V.searching = true; drawHead(); searchInput.focus(); } }, icon('search'))),
     h('div', { class: 'msearch' }, icon('search'), searchInput,
       h('button', { class: 'btn ghost small', onclick: () => { V.searching = false; searchInput.value = ''; if (V.q) { V.q = ''; loadList(true); } drawHead(); } }, 'Cancel')),
@@ -337,8 +339,10 @@ function drawHead() {
     h('div', { class: 'ltitle' }, h('h2', {}, title), h('span', {}, V.q ? 'Results for “' + V.q + '”' : sc.kind === 'own' ? (S.accounts.length ? 'All accounts' : me.user.address) : who)),
     V.q ? h('button', { class: 'btn small', onclick: () => { V.q = ''; searchInput.value = ''; loadList(true); drawHead(); } }, 'Clear search') : null,
     empty ? h('button', { class: 'btn small danger', onclick: emptyFolder }, 'Empty') : null,
+    V.messages.length ? h('button', { class: 'btn ghost icon small' + (inSelect() ? ' on' : ''), 'aria-label': 'Select messages', title: 'Select messages', 'aria-pressed': inSelect() ? 'true' : 'false',
+      onclick: () => (inSelect() ? clearSelection() : startSelect()) }, icon('select')) : null,
     h('button', { class: 'btn ghost icon small', 'aria-label': 'Refresh', title: 'Refresh', onclick: refreshAll }, icon('refresh')));
-  put(headEl, mhead, lhead, V.selected.size ? selectionBar() : null);
+  put(headEl, mhead, lhead, inSelect() ? selectionBar() : null);
   const on = chips.querySelector('.on');
   if (on) requestAnimationFrame(() => on.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
 }
@@ -346,19 +350,24 @@ function drawHead() {
 function selectionBar() {
   const msgs = selectedMessages();
   const allRead = msgs.every((m) => m.seen), allStar = msgs.every((m) => m.starred);
-  const b = (ic, text, fn, cls) => h('button', { class: 'btn small ' + (cls || ''), onclick: fn }, icon(ic), h('span', { class: 'lbl' }, text));
   const all = visible();
-  const allSpam = msgs.every((m) => m.category === 'spam');
+  const allSpam = msgs.length > 0 && msgs.every((m) => m.category === 'spam');
+  const none = !msgs.length;
+  const b = (ic, text, fn, cls) => h('button', { class: 'btn small ' + (cls || ''), disabled: none, onclick: fn }, icon(ic), h('span', { class: 'lbl' }, text));
   return h('div', { class: 'selbar' },
-    h('b', {}, msgs.length + ' selected'),
-    msgs.length < all.length ? h('button', { class: 'btn ghost small', onclick: () => { for (const m of all) V.selected.add(m.id); drawList(); drawHead(); } }, 'Select all') : null,
+    h('b', {}, none ? 'Select messages' : msgs.length + ' selected'),
+    h('button', { class: 'btn ghost small', disabled: !all.length, onclick: () => {
+      if (msgs.length === all.length) V.selected.clear(); else for (const m of all) V.selected.add(m.id);
+      drawList();
+      drawHead();
+    } }, all.length && msgs.length === all.length ? 'None' : 'All'),
     h('span', { class: 'grow' }),
-    b('mail', allRead ? 'Unread' : 'Read', () => doAction('read', msgs)),
-    b('starred', allStar ? 'Unstar' : 'Star', () => doAction('star', msgs)),
-    b('tag', 'Move', (e) => pickMove(msgs, e.currentTarget)),
+    b('mail', none || !allRead ? 'Read' : 'Unread', () => doAction('read', msgs)),
+    b('starred', none || !allStar ? 'Star' : 'Unstar', () => doAction('star', msgs)),
     b(allSpam ? 'check' : 'spam', allSpam ? 'Not spam' : 'Spam', () => doAction('spam', msgs)),
+    b('tag', 'Move', (e) => pickMove(msgs, e.currentTarget)),
     b('trash', 'Delete', () => doAction('trash', msgs), 'danger'),
-    h('button', { class: 'btn ghost small', onclick: clearSelection }, 'Cancel'));
+    h('button', { class: 'btn ghost small', title: 'Esc', onclick: clearSelection }, 'Cancel'));
 }
 
 const visible = () => (V.scope.kind === 'via' ? V.messages.filter((m) => (m.account || '').toLowerCase() === V.scope.via) : V.messages);
@@ -374,7 +383,7 @@ function rowFor(m) {
   const via = m.account ? viaName(m.account) : null;
   const who = V.category === 'sent' ? 'To: ' + (m.to || '') : m.from_name || m.from || '(unknown sender)';
   const item = h('div', { class: 'item' + (m.seen ? '' : ' unread') + (V.open === m.id ? ' on' : '') + (V.selected.has(m.id) ? ' sel' : '') },
-    h('span', { class: 'dot', 'aria-hidden': 'true' }),
+    inSelect() ? h('span', { class: 'pick', 'aria-hidden': 'true' }, V.selected.has(m.id) ? icon('check') : null) : h('span', { class: 'dot', 'aria-hidden': 'true' }),
     h('span', { class: 'from' }, h('span', { class: 'name' }, who), via ? h('span', { class: 'badge' }, 'via ' + via) : null),
     h('span', { class: 'time' }, m.starred ? icon('starred', 'star-on') : null, m.attachments ? icon('clip') : null, fmtTime(m.received)),
     h('span', { class: 'subj' }, m.subject || '(no subject)',
@@ -459,7 +468,7 @@ function onItemClick(e) {
     }
   }
   anchorId = id;
-  if (V.selected.size || modDown(e)) { toggleSelect(id); return; }
+  if (inSelect() || modDown(e)) { toggleSelect(id); return; }
   location.hash = hrefFor(V.scope, V.category, id);
 }
 
@@ -516,10 +525,19 @@ function toggleSelect(id) {
   drawHead();
 }
 
+/// Select mode stays on with nothing picked until it is cancelled.
+const inSelect = () => V.selecting || V.selected.size > 0;
+
+function startSelect() {
+  V.selecting = true;
+  drawList();
+  drawHead();
+}
+
 function clearSelection() {
-  const ids = [...V.selected];
+  V.selecting = false;
   V.selected.clear();
-  for (const id of ids) { const m = byId(id); if (m) updateRow(m); }
+  drawList();
   drawHead();
 }
 
@@ -627,7 +645,7 @@ function attachSwipe(el) {
       haptic('impact');
       suppressClick = true;
       setTimeout(() => { suppressClick = false; }, 400);
-      if (V.selected.size) toggleSelect(d.id);
+      if (inSelect()) toggleSelect(d.id);
       else itemMenu(d.id, d.row);
       d = null;
     }, 480);
@@ -636,7 +654,7 @@ function attachSwipe(el) {
     if (!d) return;
     const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
     if (!d.active) {
-      if (settings.swipe && !V.selected.size && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (settings.swipe && !inSelect() && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.4) {
         d.active = true;
         swiping++;
         clearTimeout(pressTimer);
@@ -670,7 +688,7 @@ function attachSwipe(el) {
   let w = null;
   let lockUntil = 0;
   el.addEventListener('wheel', (e) => {
-    if (!settings.swipe || e.ctrlKey || V.selected.size) return;
+    if (!settings.swipe || e.ctrlKey || inSelect()) return;
     const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
     if (Date.now() < lockUntil) { if (horizontal) e.preventDefault(); return; }
     if (!w) {
@@ -761,7 +779,7 @@ async function patchAll(msgs, change) {
   const res = await Promise.all(msgs.map((m) => api('PATCH', 'messages/' + m.id, change)));
   res.forEach(syncMessage);
   refreshCountsSoon();
-  if (V.selected.size) drawHead();
+  if (inSelect()) drawHead();
   return res;
 }
 
@@ -823,7 +841,8 @@ async function doAction(act, msgs, opts = {}) {
       const value = !msgs.every((m) => m[key]);
       await patchAll(msgs, { [key]: value });
       if (msgs.length > 1) {
-        clearSelection();
+        V.selected.clear();
+        drawList();
         const what = act === 'read' ? (value ? 'Marked as read' : 'Marked as unread') : value ? 'Starred' : 'Star removed';
         undoable(what + ' (' + msgs.length + ')', () => Promise.all(before.map(([id, v]) => api('PATCH', 'messages/' + id, { [key]: v }))));
       }
@@ -853,6 +872,7 @@ function pickMove(msgs, anchor) {
 // ---------- menus and sheets ----------
 
 function closeLayers() {
+  hideHover();
   for (const l of document.querySelectorAll('.menu-layer, .palette-layer, .preview-layer')) l.remove();
 }
 
@@ -999,10 +1019,21 @@ function drawReader(r) {
       h('div', { class: 'muted' }, 'to ' + (hd.to || m.to || m.mailbox) + (hd.cc ? ', cc ' + hd.cc : '') + ' · ' + fmtFull(m.received))));
 
   const files = (r.attachments || []).length ? h('div', { class: 'files' }, r.attachments.map((a) => {
-    const btn = h('button', { class: 'file', title: 'Save ' + a.filename }, icon(/^image\//.test(a.content_type || '') ? 'image' : 'clip'), h('span', { class: 'fname' }, a.filename), h('span', { class: 'muted' }, fmtSize(a.size)));
+    const kind = a.danger ? null : previewKind(a);
     const path = 'messages/' + enc(m.id) + '/attachments/' + a.index;
-    btn.addEventListener('click', () => { if (!pressFired) download(path, a.filename); });
-    pressPreview(btn, () => previewAttachment(path, a));
+    const btn = h('button', { class: 'file' + (a.danger ? ' danger' : a.warning ? ' warn' : ''), title: a.warning || (kind ? 'Preview ' + a.filename : 'Save ' + a.filename) },
+      icon(a.danger || a.warning ? 'alert' : kind === 'image' ? 'image' : 'clip'),
+      h('span', { class: 'fname' }, a.filename), h('span', { class: 'muted' }, fmtSize(a.size)),
+      a.warning ? h('span', { class: 'fwarn' }, a.warning) : null);
+    btn.addEventListener('click', () => {
+      if (pressFired) return;
+      hideHover();
+      if (kind) previewAttachment(path, a, kind); else saveAttachment(path, a);
+    });
+    if (kind) {
+      pressPreview(btn, () => previewAttachment(path, a, kind));
+      hoverPreview(btn, path, a, kind);
+    }
     return btn;
   })) : null;
 
@@ -1069,8 +1100,9 @@ function wireFrame(frame) {
   zoomGestures(doc);
 }
 
-function followLink(href) {
+function followLink(href, confirmed) {
   if (!href || href.startsWith('#')) return;
+  if (!confirmed && openMsgIsSpam()) { spamLink(href); return; }
   if (/^mailto:/i.test(href)) {
     const [addr, query] = href.slice(7).split('?');
     const q = new URLSearchParams(query || '');
@@ -1132,40 +1164,130 @@ function readerGestures(scroll) {
   readerEl.onpointerup = readerEl.onpointercancel = () => { s = null; readerEl.style.transform = ''; };
 }
 
-function previewLayer(...content) {
+function previewLayer(content, cls) {
   closeLayers();
   const close = () => layer.remove();
-  const layer = h('div', { class: 'preview-layer', onclick: (e) => { if (e.target === layer) close(); } }, h('div', { class: 'preview' }, ...content(close)));
+  const layer = h('div', { class: 'preview-layer' + (cls ? ' ' + cls : ''), onclick: (e) => { if (e.target === layer) close(); } }, h('div', { class: 'preview' }, ...content(close)));
   layer.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   document.body.append(layer);
   const b = layer.querySelector('button');
   if (b) b.focus();
 }
 
+function copyText(text) {
+  navigator.clipboard.writeText(text).then(() => toast('Link copied'), () => toast('Copying is blocked here, select the address instead', true));
+}
+
 function previewLink(href) {
   if (!href || href.startsWith('#')) return;
+  if (openMsgIsSpam()) { spamLink(href); return; }
   previewLayer((close) => [
     h('div', { class: 'preview-head' }, icon('link'), h('b', {}, 'Link')),
     h('p', { class: 'preview-url' }, href),
     h('div', { class: 'row-btns' },
-      h('button', { class: 'btn', onclick: () => { navigator.clipboard.writeText(href).then(() => toast('Copied')); close(); } }, icon('copy'), 'Copy'),
-      h('button', { class: 'btn primary', onclick: () => { close(); followLink(href); } }, icon('external'), /^mailto:/i.test(href) ? 'Write' : 'Open')),
+      h('button', { class: 'btn', onclick: () => { copyText(href); close(); } }, icon('copy'), 'Copy'),
+      h('button', { class: 'btn primary', onclick: () => { close(); followLink(href, true); } }, icon('external'), /^mailto:/i.test(href) ? 'Write' : 'Open')),
   ]);
 }
 
-async function previewAttachment(path, a) {
+const openMsgIsSpam = () => !!(V.openMsg && V.openMsg.message.category === 'spam');
+
+/// Links in Spam go through this question, as on the web panel's warning page.
+function spamLink(href) {
   let url = null;
-  const isImage = /^image\//.test(a.content_type || '');
-  if (isImage) {
-    try { url = URL.createObjectURL(await api('GET', path)); } catch (e) { toast(e.message, true); return; }
-  }
+  try { url = new URL(href); } catch { /* shown as invalid */ }
+  const ok = url && /^(https?|mailto):$/.test(url.protocol);
+  const mail = ok && url.protocol === 'mailto:';
   previewLayer((close) => [
-    h('div', { class: 'preview-head' }, icon(isImage ? 'image' : 'clip'), h('b', {}, a.filename), h('span', { class: 'muted' }, fmtSize(a.size))),
-    url ? h('img', { class: 'preview-img', src: url, alt: a.filename }) : h('p', { class: 'muted' }, a.content_type || 'File'),
+    h('div', { class: 'go-icon' }, icon('alert')),
+    h('h2', { class: 'go-title' }, 'Open this link?'),
+    h('p', { class: 'muted' }, 'It comes from a message in Spam. Links like this often lead to fake login pages or downloads that harm your computer.'),
+    ok ? h('div', { class: 'go-host' }, h('span', { class: 'muted' }, mail ? 'Mail to' : 'Goes to'), h('b', {}, mail ? url.pathname : url.hostname)) : h('div', { class: 'error' }, 'This is not a web address.'),
+    ok ? h('p', { class: 'preview-url' }, href) : null,
     h('div', { class: 'row-btns' },
-      h('button', { class: 'btn', onclick: () => { close(); if (url) URL.revokeObjectURL(url); } }, 'Close'),
-      h('button', { class: 'btn primary', onclick: () => { close(); download(path, a.filename); } }, icon('download'), 'Save')),
-  ]);
+      h('button', { class: 'btn primary', onclick: close }, 'Close'),
+      ok ? h('button', { class: 'btn', onclick: () => { close(); followLink(href, true); } }, mail ? 'Write anyway' : 'Open anyway') : null,
+      ok ? h('button', { class: 'btn', onclick: () => copyText(href) }, icon('copy'), 'Copy link') : null),
+  ], 'go');
+}
+
+function previewKind(a) {
+  const t = (a.content_type || '').toLowerCase(), n = (a.filename || '').toLowerCase();
+  if (/^image\/(png|jpe?g|gif|webp|avif|bmp)$/.test(t) || /\.(png|jpe?g|gif|webp|avif|bmp)$/.test(n)) return 'image';
+  // Android's WebView cannot draw PDFs, so there they are only saved.
+  if ((t === 'application/pdf' || n.endsWith('.pdf')) && platform !== 'android') return 'pdf';
+  if (/^text\/(plain|csv)$/.test(t) || /\.(txt|csv|log|md)$/.test(n)) return 'text';
+  return null;
+}
+
+const previews = new Map();
+/// An object URL for images and PDFs, the text itself for text files. Kept while the app runs.
+function previewData(path, a, kind) {
+  if (!previews.has(path)) {
+    previews.set(path, api('GET', path).then(async (blob) => {
+      if (kind === 'text') return (await blob.slice(0, 200000).text());
+      const type = kind === 'pdf' ? 'application/pdf' : a.content_type || 'image/png';
+      return URL.createObjectURL(new Blob([blob], { type }));
+    }));
+  }
+  return previews.get(path).catch((e) => { previews.delete(path); throw e; });
+}
+
+function previewBody(kind, data, name) {
+  if (kind === 'image') return h('img', { src: data, alt: name });
+  if (kind === 'pdf') return h('iframe', { src: data + '#toolbar=0&navpanes=0', title: name });
+  return h('pre', {}, data);
+}
+
+let hoverEl = null, hoverTimer = 0;
+function hideHover() {
+  clearTimeout(hoverTimer);
+  if (hoverEl) { hoverEl.remove(); hoverEl = null; }
+}
+
+function hoverPreview(btn, path, a, kind) {
+  if (isMobile) return;
+  btn.addEventListener('mouseenter', () => {
+    if (narrow.matches) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(async () => {
+      hideHover();
+      const w = kind === 'pdf' ? 420 : 320, hgt = kind === 'pdf' ? 540 : 260;
+      const box = h('div', { class: 'hover-preview ' + kind, style: 'width:' + w + 'px;height:' + hgt + 'px' }, h('div', { class: 'empty' }, 'Loading…'));
+      const r = btn.getBoundingClientRect();
+      const top = r.top - hgt - 8 > 8 ? r.top - hgt - 8 : Math.min(innerHeight - hgt - 8, r.bottom + 8);
+      box.style.top = Math.max(8, top) + 'px';
+      box.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+      hoverEl = box;
+      document.body.append(box);
+      try {
+        const data = await previewData(path, a, kind);
+        if (hoverEl === box) put(box, previewBody(kind, data, a.filename));
+      } catch (e) { if (hoverEl === box) put(box, h('div', { class: 'empty' }, e.message)); }
+    }, 350);
+  });
+  btn.addEventListener('mouseleave', hideHover);
+}
+
+async function previewAttachment(path, a, kind) {
+  hideHover();
+  kind = kind || (a.danger ? null : previewKind(a));
+  if (!kind) { saveAttachment(path, a); return; }
+  const body = h('div', { class: 'preview-body ' + kind }, h('div', { class: 'empty' }, 'Loading…'));
+  previewLayer((close) => [
+    h('div', { class: 'preview-head' }, icon(kind === 'image' ? 'image' : 'clip'), h('b', {}, a.filename), h('span', { class: 'muted' }, fmtSize(a.size)),
+      h('button', { class: 'btn small', onclick: () => saveAttachment(path, a) }, icon('download'), 'Download'),
+      h('button', { class: 'btn small icon ghost', 'aria-label': 'Close', onclick: close }, icon('x'))),
+    a.warning ? h('div', { class: 'note warn' }, icon('alert'), a.warning) : null,
+    body,
+  ], 'viewer');
+  try { put(body, previewBody(kind, await previewData(path, a, kind), a.filename)); } catch (e) { put(body, h('div', { class: 'empty' }, e.message)); }
+}
+
+/// Dangerous files (a zip bomb, or malware on VirusTotal) are only saved after a question.
+function saveAttachment(path, a) {
+  if (a.danger && !confirm(a.filename + '\n\n' + (a.warning || 'This file looks dangerous.') + '\n\nDownload it anyway?')) return;
+  download(path, a.filename);
 }
 
 async function download(path, name) {
@@ -1292,7 +1414,7 @@ async function liveLoop(box) {
 function changed(box, l) {
   refreshCountsSoon();
   const viewing = mailEl && main.contains(mailEl) && V.scope && (box ? V.scope.kind === 'box' && V.scope.box === box : V.scope.kind !== 'box');
-  if (viewing && !V.q && V.offset <= 50 && !V.selected.size && !swiping) loadList(true);
+  if (viewing && !V.q && V.offset <= 50 && !inSelect() && !swiping) loadList(true);
   announce(box, l);
 }
 
@@ -1464,7 +1586,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === '#' || k === 'Delete') doAction('trash', current(), { advance: true });
   else if (k === 's') doAction('star', current());
   else if (k === 'u') doAction('unread', current());
-  else if (k === 'Escape') { if (V.selected.size) clearSelection(); else if (V.open) closeToList(); else return; }
+  else if (k === 'Escape') { if (inSelect()) clearSelection(); else if (V.open) closeToList(); else return; }
   else return;
   e.preventDefault();
 });

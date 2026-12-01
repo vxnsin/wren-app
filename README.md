@@ -22,7 +22,9 @@ The wren sits down, the wordmark wipes in, and a card asks for your server addre
 
 Inbox, Newsletters, Notifications, Starred, Sent, Spam, Trash and your own categories each show their unread count. The app keeps `/api/mailbox/wait` open, so new mail appears as soon as the server has it. Mail fetched from a linked Gmail or iCloud account carries a "via" badge and can be filtered by account, and mailboxes an admin shares with you get their own entry with their own counts.
 
-HTML mail opens in a sandbox without scripts. Remote images stay blocked until you allow them, `mailto:` links start a new message and other links open in your browser. Pinch, or Ctrl/⌘ plus scroll, zooms the message. Attachments are saved to Downloads; a long press (Force click on a Mac) previews them first.
+HTML mail opens in a sandbox without scripts. Remote images stay blocked until you allow them, `mailto:` links start a new message and other links open in your browser. Pinch, or Ctrl/⌘ plus scroll, zooms the message. Images, PDFs and text files open in a viewer with a Download button, and on the desktop a preview appears when you rest the pointer on one. Other attachments are saved to Downloads. A file that the server flags as a zip bomb or as malware on VirusTotal shows the warning, gets no preview and is only saved after you confirm. In Spam, every link first asks "Open this link?" and shows where it really goes.
+
+Android's WebView cannot display PDFs, so there they are saved instead of previewed.
 
 The compose window turns addresses into chips, takes attachments by drag and drop, paste or file picker, adds your HTML signature and can send from linked or shared accounts. It holds the message for six seconds so Undo can bring the window back.
 
@@ -30,7 +32,7 @@ The compose window turns addresses into chips, takes attachments by drag and dro
 
 You can set a short and a long swipe in each direction to Read, Star, Move, Trash, Spam or nothing. Swiping works with a finger, with two fingers on a trackpad or touchpad, and by dragging with the mouse, and one switch in the settings turns it off.
 
-Right-click a message on the desktop, or press and hold it on a phone, for the same actions as in the web panel: reply, forward, read or unread, star, move, spam, block the sender, select and delete. Ctrl- or ⌘-click and Shift-click select several messages, and a bar above the list then offers Select all, Read, Star, Move, Spam and Delete for all of them. Every one of these actions, single or bulk, shows one Undo for six seconds, and Ctrl+Z or ⌘Z undoes as well.
+Right-click a message on the desktop, or press and hold it on a phone, for the same actions as in the web panel: reply, forward, read or unread, star, move, spam, block the sender, select and delete. The select button next to Reload, Ctrl- or ⌘-click and Shift-click start select mode. Its bar offers All or None, Read, Star, Spam, Move and Delete, and stays open until you press Cancel or Esc. Every one of these actions, single or bulk, shows one Undo for six seconds, and Ctrl+Z or ⌘Z undoes as well.
 
 ### Keyboard
 
@@ -44,7 +46,7 @@ While the app runs it notifies you about new mail in your Inbox, and if you like
 
 The app looks for a new release on GitHub when it starts and every six hours after that. On Windows, macOS and Linux it installs the signed update and restarts, either when you press Update or, with automatic updates on, as soon as the download is done. Android downloads the new APK and the system asks you to confirm the install. An iPhone app cannot replace itself outside the App Store or TestFlight, so on iOS wren tells you about the new version and opens its release page.
 
-Admins also see when the wren server has a new version: a pill next to the search bar, one notification, and a Server card under Settings, Updates. There they can check now, read the release notes, start the update and choose whether the server checks every six hours or installs on its own. The server restarts in place and the app waits until it answers with the new version. Other accounts never see any of this.
+Admins also see when the wren server has a new version: a pill next to the search bar, one notification, and a Server card under Settings, Updates. There they can check now, read the release notes, start the update and choose whether the server checks every six hours or installs on its own. The server restarts in place and the app waits until it answers with the new version. Admins can also save the server's VirusTotal API key under Settings, Spam filter. Other accounts never see any of this.
 
 ## Building
 

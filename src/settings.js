@@ -26,23 +26,27 @@ const SECTIONS = [
   ['notifications', 'Notifications', 'bell'],
   ['appearance', 'Appearance', 'palette'],
   ['updates', 'Updates', 'download'],
+  ['spamfilter', 'Spam filter', 'spam', 'admin'],
 ];
 
 const wide = () => !matchMedia('(max-width: 760px)').matches;
+let nav0 = 0;
+const sectionsFor = (ctx) => SECTIONS.filter((s) => !s[3] || ctx.me.user.admin);
 
 export function renderSettings(main, section, ctx) {
   if (!section && wide()) section = 'profile';
   if (!section) return put(main, mobileRoot(ctx));
-  const known = SECTIONS.find((s) => s[0] === section);
+  const known = sectionsFor(ctx).find((s) => s[0] === section);
   if (!known) { location.hash = '#/settings'; return; }
   const body = h('div', { class: 'set-body' });
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings sections' },
-    SECTIONS.map(([k, t, ic]) => h('a', { href: '#/settings/' + k, class: k === section ? 'on' : '' }, icon(ic), t)));
+    sectionsFor(ctx).map(([k, t, ic, admin]) => [admin && !nav0++ ? h('h6', {}, 'Server') : null, h('a', { href: '#/settings/' + k, class: k === section ? 'on' : '' }, icon(ic), t)]));
+  nav0 = 0;
   put(main, h('div', { class: 'settings' }, nav,
     h('section', { class: 'set-main' },
       h('div', { class: 'set-top' }, h('a', { class: 'btn ghost icon set-back', href: '#/settings', 'aria-label': 'All settings' }, icon('back')), h('h1', {}, known[1])),
       body)));
-  ({ profile, accounts, gestures, notifications, appearance, updates })[section](body, ctx);
+  ({ profile, accounts, gestures, notifications, appearance, updates, spamfilter })[section](body, ctx);
 }
 
 // ---------- shared bits ----------
@@ -94,7 +98,8 @@ function mobileRoot(ctx) {
       linkRow('#/settings/profile', 'Signature', sig),
       linkRow('#/settings/accounts', 'Linked accounts', ctx.accounts.length ? ctx.accounts.map((a) => providerName(a.provider)).join(', ') : 'None'),
       linkRow('#/settings/gestures', 'Swipe actions', swipe),
-      linkRow('#/settings/updates', 'Updates', updateSummary(ctx))),
+      linkRow('#/settings/updates', 'Updates', updateSummary(ctx)),
+      ctx.me.user.admin ? linkRow('#/settings/spamfilter', 'Spam filter', 'Server') : null),
     h('h6', { class: 'group-label' }, 'Notifications'),
     h('div', { class: 'group' }, notificationRows(ctx)),
     h('h6', { class: 'group-label' }, 'Appearance'),
@@ -444,6 +449,41 @@ function serverUpdateCard(ctx) {
   };
   load();
   return box;
+}
+
+// ---------- spam filter (admins) ----------
+
+function spamfilter(body) {
+  const box = card(cardTitle('VirusTotal'), h('p', { class: 'muted' }, 'Loading…'));
+  put(body, box, h('p', { class: 'muted small-note' }, 'Zip and gzip attachments are always checked for decompression bombs. Both checks raise the spam score, and the reader warns before such a file is saved.'));
+  (async () => {
+    let s;
+    try { s = await api('GET', 'admin/settings'); } catch (e) { put(box, cardTitle('VirusTotal'), h('p', { class: 'bad' }, e.message)); return; }
+    const sec = s.security || {};
+    const set = !!sec.virustotal_key;
+    const key = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: set ? 'A key is saved' : 'Paste your API key', 'aria-label': 'VirusTotal API key' });
+    const save = h('button', { class: 'btn primary' }, 'Save');
+    const store = async (value) => {
+      const cur = await api('GET', 'admin/settings');
+      cur.security = { ...(cur.security || {}), virustotal_key: value };
+      await api('PUT', 'admin/settings', cur);
+    };
+    save.addEventListener('click', busy(save, async () => {
+      if (!key.value.trim()) throw new Error('Paste a key first');
+      await store(key.value.trim());
+      toast('Key saved');
+      spamfilter(body);
+    }));
+    put(box, cardTitle('VirusTotal', set ? h('span', { class: 'badge good' }, 'key saved') : null),
+      h('p', { class: 'muted' }, 'With an API key, wren looks up the SHA-256 of every attachment on VirusTotal. Only the hash leaves the server, never the file. A free key from virustotal.com allows a few lookups per minute.'),
+      h('label', { class: 'field' }, h('span', {}, 'API key'), key),
+      h('div', { class: 'card-foot' },
+        set ? h('button', { class: 'btn danger', onclick: async () => {
+          if (!confirm('Remove the VirusTotal key?')) return;
+          try { await store(''); toast('Key removed'); spamfilter(body); } catch (e) { toast(e.message, true); }
+        } }, 'Remove key') : null,
+        save));
+  })();
 }
 
 function updates(body, ctx) {
