@@ -2,11 +2,12 @@ import {
   h, put, icon, scene, EMPTY, label, iconFor, fmtTime, fmtFull, fmtSize, initials, debounce, toast, logoBird,
 } from './lib/dom.js';
 import {
-  api, settings, isMobile, isMac, mod, modDown, haptic, notify, openExternal, saveFile, reveal,
+  api, settings, isMobile, isMac, mod, platform, modDown, haptic, notify, openExternal, saveFile, reveal,
   setUnread, setTrayMode, onTrayCompose, logout, saveSettings, applyTheme,
 } from './lib/core.js';
 import { compose } from './compose.js';
 import { renderSettings, providerName } from './settings.js';
+import { appUpdate, onAppUpdate, startAppUpdates, installApp } from './lib/updates.js';
 
 const BUILTIN = ['inbox', 'newsletters', 'notifications', 'spam', 'sent', 'trash'];
 const BOX_CATEGORIES = ['inbox', 'newsletters', 'notifications', 'sent', 'spam', 'trash'];
@@ -34,14 +35,56 @@ export function startApp(rootEl, session, opts) {
   refreshCounts();
   ensureLive();
   setTrayMode(settings.tray);
-  onTrayCompose(() => newMessage());
+  if (!started) {
+    started = true;
+    onTrayCompose(() => { if (S.me) newMessage(); });
+    onAppUpdate(appUpdateChanged);
+    startAppUpdates();
+  }
+  serverUpdateNotice();
+  meTimer = setInterval(async () => {
+    try { S.me.update = (await api('GET', 'me')).update; drawTopEnd(); serverUpdateNotice(); } catch { /* offline */ }
+  }, 30 * 60 * 1000);
 }
+
+let started = false, meTimer = 0;
 
 export function stopApp() {
   for (const l of loops.values()) l.ctrl.abort();
   loops.clear();
+  clearInterval(meTimer);
   S.me = null;
   mailEl = null;
+}
+
+// ---------- update notices ----------
+
+function drawTopEnd() {
+  const end = appEl && appEl.querySelector('.topbar-end');
+  if (!end || !S.me) return;
+  put(end, S.me.user.admin && S.me.update
+    ? h('button', { class: 'pill', title: 'A new wren server version is out', onclick: () => { location.hash = '#/settings/updates'; } }, icon('download'), 'Server ' + S.me.update)
+    : null);
+}
+
+/// Admins hear once per version that the server can be updated.
+function serverUpdateNotice() {
+  const v = S.me && S.me.user.admin && S.me.update;
+  if (!v || settings.serverUpdateSeen === v) return;
+  saveSettings({ serverUpdateSeen: v });
+  notify('wren server ' + v + ' is available', 'Open Settings, Updates to install it.');
+  toast('wren server ' + v + ' is available', false, { label: 'Show', ms: 10000, run: () => { location.hash = '#/settings/updates'; } });
+}
+
+let toldApp = '';
+function appUpdateChanged(a) {
+  if (!S.me) return;
+  drawSide();
+  if ((a.state === 'available' || a.state === 'ready') && toldApp !== a.latest && (isMobile || a.state === 'ready' || !settings.autoUpdate)) {
+    toldApp = a.latest;
+    const verb = a.state === 'ready' ? 'Restart' : platform === 'ios' ? 'Open' : 'Install';
+    toast('wren ' + a.latest + (a.state === 'ready' ? ' is ready' : ' is available'), false, { label: verb, ms: 12000, run: () => installApp().catch((e) => toast(e.message || String(e), true)) });
+  }
 }
 
 const ctx = {
@@ -55,6 +98,7 @@ const ctx = {
     S.accounts = await api('GET', 'me/accounts').catch(() => S.accounts);
     S.shared = await api('GET', 'shared').catch(() => S.shared);
     drawSide();
+    drawTopEnd();
   },
   setAccounts(list) { S.accounts = list; drawSide(); },
   refreshCounts: () => refreshCounts(),
@@ -93,6 +137,7 @@ function renderShell() {
   put(root, appEl);
   drawSide();
   drawTabs();
+  drawTopEnd();
 }
 
 const categories = () => (S.me.categories || BUILTIN).slice();
@@ -127,6 +172,10 @@ function drawSide() {
       navLink('#/newsletters', 'unsub', 'Unsubscribe'),
       navLink('#/settings', 'settings', 'Settings')),
     h('div', { class: 'side-foot' },
+      appUpdate.state === 'available' || appUpdate.state === 'ready'
+        ? h('div', { class: 'update-note' }, h('span', {}, 'wren ' + appUpdate.latest + (appUpdate.state === 'ready' ? ' is ready' : ' is available')),
+          h('button', { class: 'btn small primary', onclick: () => installApp().catch((e) => toast(e.message || String(e), true)) }, appUpdate.state === 'ready' ? 'Restart' : 'Update'))
+        : null,
       h('p', { class: 'hint' }, 'J / K move · E done · # trash · R reply'),
       h('a', { class: 'me', href: '#/settings/profile' }, avatarEl(me.user.address, me.user.name || me.user.address, 32),
         h('span', { class: 'who' }, h('b', {}, me.user.name || me.user.address.split('@')[0]), h('span', {}, me.user.address)))));
@@ -298,13 +347,18 @@ function selectionBar() {
   const msgs = selectedMessages();
   const allRead = msgs.every((m) => m.seen), allStar = msgs.every((m) => m.starred);
   const b = (ic, text, fn, cls) => h('button', { class: 'btn small ' + (cls || ''), onclick: fn }, icon(ic), h('span', { class: 'lbl' }, text));
+  const all = visible();
+  const allSpam = msgs.every((m) => m.category === 'spam');
   return h('div', { class: 'selbar' },
-    h('button', { class: 'btn ghost icon small', 'aria-label': 'Clear the selection', onclick: clearSelection }, icon('x')),
-    h('b', {}, msgs.length + ' selected'), h('span', { class: 'grow' }),
+    h('b', {}, msgs.length + ' selected'),
+    msgs.length < all.length ? h('button', { class: 'btn ghost small', onclick: () => { for (const m of all) V.selected.add(m.id); drawList(); drawHead(); } }, 'Select all') : null,
+    h('span', { class: 'grow' }),
     b('mail', allRead ? 'Unread' : 'Read', () => doAction('read', msgs)),
     b('starred', allStar ? 'Unstar' : 'Star', () => doAction('star', msgs)),
     b('tag', 'Move', (e) => pickMove(msgs, e.currentTarget)),
-    b('trash', 'Trash', () => doAction('trash', msgs), 'danger'));
+    b(allSpam ? 'check' : 'spam', allSpam ? 'Not spam' : 'Spam', () => doAction('spam', msgs)),
+    b('trash', 'Delete', () => doAction('trash', msgs), 'danger'),
+    h('button', { class: 'btn ghost small', onclick: clearSelection }, 'Cancel'));
 }
 
 const visible = () => (V.scope.kind === 'via' ? V.messages.filter((m) => (m.account || '').toLowerCase() === V.scope.via) : V.messages);
@@ -413,20 +467,46 @@ function onItemMenu(e) {
   const row = e.target.closest('.row');
   if (!row) return;
   e.preventDefault();
-  // On touch screens a long press selects instead.
+  // Touch screens open the same menu with a long press.
   if (isMobile || e.pointerType === 'touch') return;
-  const m = byId(row.dataset.id);
+  const at = { getBoundingClientRect: () => ({ left: e.clientX, top: e.clientY, bottom: e.clientY }) };
+  itemMenu(row.dataset.id, at);
+}
+
+/// The actions of the web panel's context menu, for one message or the selection it belongs to.
+function itemMenu(id, at) {
+  const m = byId(id);
   if (!m) return;
   const msgs = V.selected.has(m.id) ? selectedMessages() : [m];
-  const at = { getBoundingClientRect: () => ({ left: e.clientX, top: e.clientY, bottom: e.clientY }) };
+  const one = msgs.length === 1;
+  const withFull = (forward) => async () => {
+    try { reply(await api('GET', 'messages/' + enc(m.id) + '?peek=1'), forward); } catch (e) { toast(e.message, true); }
+  };
   menu(at, [
-    msgs.length === 1 ? { label: 'Open', icon: 'mail', run: () => { location.hash = hrefFor(V.scope, V.category, m.id); } } : null,
+    one ? { label: 'Open', icon: 'mail', run: () => { location.hash = hrefFor(V.scope, V.category, m.id); } } : null,
+    one && V.category !== 'sent' ? { label: 'Reply', icon: 'reply', run: withFull(false) } : null,
+    one ? { label: 'Forward', icon: 'forward', run: withFull(true) } : null,
     { label: msgs.every((x) => x.seen) ? 'Mark as unread' : 'Mark as read', icon: 'unread', run: () => doAction('read', msgs) },
-    { label: msgs.every((x) => x.starred) ? 'Unstar' : 'Star', icon: 'starred', run: () => doAction('star', msgs) },
-    { label: 'Move…', icon: 'tag', run: () => pickMove(msgs) },
-    { label: msgs.every((x) => x.category === 'spam') ? 'Not spam' : 'Spam', icon: 'spam', run: () => doAction('spam', msgs) },
-    { label: msgs.every((x) => x.category === 'trash') ? 'Delete for good' : 'Move to Trash', icon: 'trash', danger: true, run: () => doAction('trash', msgs) },
-  ], msgs.length > 1 ? msgs.length + ' messages' : null);
+    { label: msgs.every((x) => x.starred) ? 'Remove star' : 'Star', icon: 'starred', run: () => doAction('star', msgs) },
+    { label: 'Move to…', icon: 'tag', run: () => pickMove(msgs) },
+    { label: msgs.every((x) => x.category === 'spam') ? 'Not spam' : 'Spam', icon: msgs.every((x) => x.category === 'spam') ? 'check' : 'spam', run: () => doAction('spam', msgs) },
+    { label: one ? 'Block sender' : 'Block senders', icon: 'block', run: () => blockSenders(msgs) },
+    one ? { label: V.selected.has(m.id) ? 'Deselect' : 'Select', icon: 'check', run: () => toggleSelect(m.id) } : null,
+    { label: msgs.every((x) => x.category === 'trash') ? 'Delete for good' : 'Delete', icon: 'trash', danger: true, run: () => doAction('trash', msgs) },
+  ], one ? m.from_name || m.from : msgs.length + ' messages');
+}
+
+async function blockSenders(msgs) {
+  const prefs = S.me.prefs || {};
+  const had = prefs.blocked || [];
+  const known = had.map((x) => x.toLowerCase());
+  const senders = [...new Set(msgs.map((m) => (m.from || '').toLowerCase()).filter((s) => s && !known.includes(s)))];
+  if (!senders.length) { toast(msgs.length === 1 ? 'That sender is blocked already' : 'Those senders are blocked already'); return; }
+  try {
+    S.me.prefs = (await api('PUT', 'me/prefs', { ...prefs, blocked: [...had, ...senders] })).prefs;
+    lastUndo = { until: Date.now() + 6000, undo: async () => { S.me.prefs = (await api('PUT', 'me/prefs', { ...S.me.prefs, blocked: had })).prefs; } };
+    toast(senders.length === 1 ? 'Blocked ' + senders[0] + ', their mail goes to Trash' : senders.length + ' senders blocked', false, { label: 'Undo', ms: 6000, run: runUndo });
+  } catch (e) { toast(e.message, true); }
 }
 
 function toggleSelect(id) {
@@ -547,7 +627,8 @@ function attachSwipe(el) {
       haptic('impact');
       suppressClick = true;
       setTimeout(() => { suppressClick = false; }, 400);
-      toggleSelect(d.id);
+      if (V.selected.size) toggleSelect(d.id);
+      else itemMenu(d.id, d.row);
       d = null;
     }, 480);
   });
@@ -736,9 +817,18 @@ async function doAction(act, msgs, opts = {}) {
   msgs = msgs.filter(Boolean);
   if (!msgs.length) return;
   try {
-    if (act === 'read') await patchAll(msgs, { seen: !msgs.every((m) => m.seen) });
+    if (act === 'read' || act === 'star') {
+      const key = act === 'read' ? 'seen' : 'starred';
+      const before = msgs.map((m) => [m.id, m[key]]);
+      const value = !msgs.every((m) => m[key]);
+      await patchAll(msgs, { [key]: value });
+      if (msgs.length > 1) {
+        clearSelection();
+        const what = act === 'read' ? (value ? 'Marked as read' : 'Marked as unread') : value ? 'Starred' : 'Star removed';
+        undoable(what + ' (' + msgs.length + ')', () => Promise.all(before.map(([id, v]) => api('PATCH', 'messages/' + id, { [key]: v }))));
+      }
+    }
     else if (act === 'unread') { await patchAll(msgs, { seen: false }); if (msgs.some((m) => m.id === V.open)) closeToList(); }
-    else if (act === 'star') await patchAll(msgs, { starred: !msgs.every((m) => m.starred) });
     else if (act === 'move') pickMove(msgs, opts.anchor);
     else if (act === 'spam') await moveTo(msgs, msgs.every((m) => m.category === 'spam') ? 'inbox' : 'spam', opts);
     else if (act === 'trash') await trash(msgs, opts);

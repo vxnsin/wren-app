@@ -1,7 +1,7 @@
 {
   "identifier": "desktop",
-  "description": "Start with the system",
+  "description": "Start with the system and update the app",
   "platforms": ["linux", "macOS", "windows"],
   "windows": ["main"],
-  "permissions": ["autostart:default"]
+  "permissions": ["autostart:default", "updater:default", "process:allow-restart"]
 }

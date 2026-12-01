@@ -46,6 +46,8 @@ const DEFAULTS = {
   notifyInboxOnly: true,
   notifyShared: false,
   tray: false,
+  autoUpdate: false,
+  serverUpdateSeen: '',
 };
 
 function readSettings() {

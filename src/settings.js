@@ -1,8 +1,9 @@
 import { h, put, icon, toast, busy, toggle, cleanHtml, escapeHtml, squareImage, fmtTime } from './lib/dom.js';
 import {
   api, settings, saveSettings, applyTheme, isMobile, platform, mod, notificationsAllowed,
-  autostartSupported, autostartEnabled, setAutostart,
+  autostartSupported, autostartEnabled, setAutostart, openExternal,
 } from './lib/core.js';
+import { appUpdate, appUpdatesSupported, checkApp, installApp, onAppUpdate } from './lib/updates.js';
 
 const PROVIDERS = {
   gmail: { name: 'Gmail', help: 'Turn on 2-step verification for your Google account, then create an app password at myaccount.google.com/apppasswords and paste it here.' },
@@ -24,6 +25,7 @@ const SECTIONS = [
   ['gestures', isMobile ? 'Swipe and gestures' : 'Gestures and keyboard', 'hand'],
   ['notifications', 'Notifications', 'bell'],
   ['appearance', 'Appearance', 'palette'],
+  ['updates', 'Updates', 'download'],
 ];
 
 const wide = () => !matchMedia('(max-width: 760px)').matches;
@@ -40,7 +42,7 @@ export function renderSettings(main, section, ctx) {
     h('section', { class: 'set-main' },
       h('div', { class: 'set-top' }, h('a', { class: 'btn ghost icon set-back', href: '#/settings', 'aria-label': 'All settings' }, icon('back')), h('h1', {}, known[1])),
       body)));
-  ({ profile, accounts, gestures, notifications, appearance })[section](body, ctx);
+  ({ profile, accounts, gestures, notifications, appearance, updates })[section](body, ctx);
 }
 
 // ---------- shared bits ----------
@@ -91,7 +93,8 @@ function mobileRoot(ctx) {
     h('div', { class: 'group' },
       linkRow('#/settings/profile', 'Signature', sig),
       linkRow('#/settings/accounts', 'Linked accounts', ctx.accounts.length ? ctx.accounts.map((a) => providerName(a.provider)).join(', ') : 'None'),
-      linkRow('#/settings/gestures', 'Swipe actions', swipe)),
+      linkRow('#/settings/gestures', 'Swipe actions', swipe),
+      linkRow('#/settings/updates', 'Updates', updateSummary(ctx))),
     h('h6', { class: 'group-label' }, 'Notifications'),
     h('div', { class: 'group' }, notificationRows(ctx)),
     h('h6', { class: 'group-label' }, 'Appearance'),
@@ -334,6 +337,117 @@ function appearanceRows(ctx) {
     rows.push(auto, switchRow('Keep running in the ' + trayWord(), 'Closing the window hides it, new mail still shows up', settings.tray, (on) => { saveSettings({ tray: on }); ctx.settingsChanged(); }));
   }
   return rows;
+}
+
+// ---------- updates ----------
+
+function updateSummary(ctx) {
+  const parts = [];
+  if (appUpdate.state === 'available' || appUpdate.state === 'ready') parts.push('App ' + appUpdate.latest);
+  if (ctx.me.user.admin && ctx.me.update) parts.push('Server ' + ctx.me.update);
+  return parts.length ? parts.join(' · ') + ' ready' : 'Up to date';
+}
+
+function appUpdateCard() {
+  const box = h('div', { class: 'set-card' });
+  const draw = () => {
+    const a = appUpdate;
+    const busy = a.state === 'checking' || a.state === 'downloading';
+    const status = !appUpdatesSupported ? 'Updates are checked in the installed app.'
+      : a.state === 'checking' ? 'Checking…'
+      : a.state === 'downloading' ? 'Downloading ' + a.latest + '…'
+      : a.state === 'ready' ? 'Version ' + a.latest + ' is downloaded. Restart wren to finish.'
+      : a.state === 'available' ? 'Version ' + a.latest + ' is available.'
+      : a.state === 'none' ? 'This is the latest version.'
+      : a.state === 'error' ? 'The last check failed: ' + a.error : '';
+    const action = a.state === 'ready' ? 'Restart now'
+      : a.state === 'available' ? (platform === 'android' ? 'Download and install' : platform === 'ios' ? 'Open the release page' : 'Install and restart') : null;
+    put(box,
+      cardTitle('wren app', h('span', { class: 'muted' }, a.current ? 'version ' + a.current : '')),
+      h('p', { class: a.state === 'error' ? 'bad' : 'muted' }, status),
+      a.notes && (a.state === 'available' || a.state === 'ready') ? h('pre', { class: 'notes' }, a.notes) : null,
+      platform === 'android' && a.state === 'available' ? h('p', { class: 'muted' }, 'Android downloads the new version and asks you to confirm the install.') : null,
+      platform === 'ios' ? h('p', { class: 'muted' }, 'iPhone and iPad apps can only be updated through the App Store or TestFlight, so wren shows when a new version is out and opens its release page.') : null,
+      appUpdatesSupported && !isMobile ? h('label', { class: 'set-row flat' }, h('span', { class: 'set-text' }, h('span', {}, 'Install app updates automatically'), h('small', {}, 'Downloads in the background and asks for a restart')),
+        toggle(settings.autoUpdate, (on) => { saveSettings({ autoUpdate: on }); if (on) checkApp(); }, 'Install app updates automatically')) : null,
+      appUpdatesSupported ? h('div', { class: 'card-foot' },
+        h('button', { class: 'btn', disabled: busy, onclick: () => checkApp() }, icon('refresh'), 'Check now'),
+        action ? h('button', { class: 'btn primary', disabled: busy, onclick: () => installApp().catch((e) => toast(e.message || String(e), true)) }, action) : null) : null);
+  };
+  const off = onAppUpdate(() => { if (!box.isConnected) off(); else draw(); });
+  draw();
+  return box;
+}
+
+function serverUpdateCard(ctx) {
+  const box = h('div', { class: 'set-card' }, cardTitle('wren server'), h('p', { class: 'muted' }, 'Loading…'));
+  let st = null, applying = false;
+  const save = async (change) => {
+    try {
+      const s = await api('GET', 'admin/settings');
+      s.updates = { ...(s.updates || {}), check: st.check, auto: st.auto, ...change };
+      await api('PUT', 'admin/settings', s);
+      Object.assign(st, change);
+      toast('Saved');
+    } catch (e) { toast(e.message, true); }
+    draw();
+  };
+  const waitForRestart = async (from) => {
+    const until = Date.now() + 5 * 60 * 1000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 2500));
+      try {
+        const s = await api('GET', 'setup', undefined, { anonymous: true });
+        if (s.version && s.version !== from) return s.version;
+      } catch { /* restarting */ }
+    }
+    return null;
+  };
+  const apply = async () => {
+    if (!confirm('Update the wren server to ' + st.latest.version + '? It restarts, logins stay.')) return;
+    applying = true;
+    draw();
+    try {
+      await api('POST', 'admin/update/apply');
+      const v = await waitForRestart(st.current);
+      if (v) { toast('The server now runs wren ' + v); await ctx.reloadMe(); }
+      else toast('The server has not come back yet. Check its log.', true);
+    } catch (e) { toast(e.message, true); }
+    applying = false;
+    await load();
+  };
+  const draw = () => {
+    if (!st) return;
+    const l = st.latest;
+    const how = st.install === 'docker' ? 'wren runs in Docker here: pull the new image and restart the container.'
+      : st.install === 'readonly' ? 'wren cannot replace its own file here. Install the new binary from the release page.'
+      : st.install === 'unknown' ? 'wren does not know how it was installed, so it cannot update itself.' : null;
+    put(box,
+      cardTitle('wren server', h('span', { class: 'muted' }, 'version ' + st.current)),
+      applying || st.applying ? h('p', { class: 'accent' }, 'Updating, the server restarts…')
+        : l ? h('p', {}, 'Version ', h('b', {}, l.version), ' is available', l.published && !isNaN(Date.parse(l.published)) ? ' (' + fmtTime(Date.parse(l.published) / 1000) + ')' : '', '.')
+        : h('p', { class: 'muted' }, 'The server runs the latest version.'),
+      st.error ? h('p', { class: 'bad' }, 'The last check failed: ' + st.error) : null,
+      st.checked ? h('small', { class: 'muted' }, 'Last checked ' + fmtTime(st.checked)) : null,
+      l && l.notes ? h('pre', { class: 'notes' }, l.notes) : null,
+      l && how ? h('p', { class: 'muted' }, how) : null,
+      h('div', { class: 'group flat' },
+        switchRow('Check every six hours', 'Asks GitHub for new releases', !!st.check, (on) => save({ check: on })),
+        switchRow('Install automatically', 'Only works when wren can replace its own binary', !!st.auto, (on) => save({ auto: on }))),
+      h('div', { class: 'card-foot' },
+        l && l.url ? h('button', { class: 'btn ghost', onclick: () => openExternal(l.url) }, icon('external'), 'Release notes') : null,
+        h('button', { class: 'btn', disabled: applying, onclick: async (e) => { e.currentTarget.disabled = true; try { st = await api('POST', 'admin/update/check'); } catch (er) { toast(er.message, true); } draw(); } }, icon('refresh'), 'Check now'),
+        l && st.can_apply ? h('button', { class: 'btn primary', disabled: applying || st.applying, onclick: apply }, 'Update server') : null));
+  };
+  const load = async () => {
+    try { st = await api('GET', 'admin/update'); draw(); } catch (e) { put(box, cardTitle('wren server'), h('p', { class: 'bad' }, e.message)); }
+  };
+  load();
+  return box;
+}
+
+function updates(body, ctx) {
+  put(body, appUpdateCard(), ctx.me.user.admin ? serverUpdateCard(ctx) : null);
 }
 
 function appearance(body, ctx) {

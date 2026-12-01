@@ -415,6 +415,12 @@ body.page-drop::after {
 .key-row { display: flex; align-items: center; gap: 10px; }
 .keys { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
 .small-note { margin: 0; font-size: 12.5px; }
+.set-card pre.notes { margin: 0; max-height: 220px; overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--sunken); white-space: pre-wrap; font: 13px/1.5 "Inter", system-ui, sans-serif; }
+.pill { height: 28px; padding: 0 12px; border-radius: 999px; border: 0; background: var(--accent-soft); color: var(--accent-text); font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.pill svg.i { width: 14px; height: 14px; }
+.topbar-end { display: flex; justify-content: flex-end; padding-right: 14px; }
+.update-note { margin: 10px 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.update-note span { flex: 1; min-width: 0; }
 .sig-wrap { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
 .sig-wrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(234, 88, 12, .18); }
 .sig-bar { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid var(--line); background: var(--sunken); align-items: center; }
