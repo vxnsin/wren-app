@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop",
+  "description": "Start with the system",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["main"],
+  "permissions": ["autostart:default"]
+}

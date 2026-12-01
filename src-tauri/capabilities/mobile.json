@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile",
+  "description": "Haptics on swipe",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["haptics:allow-impact-feedback", "haptics:allow-selection-feedback"]
+}
